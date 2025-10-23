@@ -2,7 +2,7 @@
 
 import type React from "react"
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { motion } from "framer-motion"
 
 const containerVariants = {
@@ -25,6 +25,16 @@ const itemVariants = {
   },
 }
 
+type Contact = {
+  id: number
+  name: string
+  email: string
+  subject: string
+  message: string
+  createdAt: string
+  updatedAt: string
+}
+
 export default function ContactPage() {
   const [formData, setFormData] = useState({
     name: "",
@@ -34,6 +44,28 @@ export default function ContactPage() {
   })
   const [submitted, setSubmitted] = useState(false)
   const [errors, setErrors] = useState<Record<string, string>>({})
+  const [contacts, setContacts] = useState<Contact[]>([])
+  const [loading, setLoading] = useState<boolean>(false)
+  const [editId, setEditId] = useState<number | null>(null)
+  const [apiError, setApiError] = useState<string | null>(null)
+
+  const loadContacts = async () => {
+    try {
+      setLoading(true)
+      const res = await fetch("/api/contacts", { cache: "no-store" })
+      if (!res.ok) throw new Error("Failed to load contacts")
+      const data: Contact[] = await res.json()
+      setContacts(data)
+    } catch (err) {
+      setApiError("Failed to load contacts")
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    loadContacts()
+  }, [])
 
   const validateForm = () => {
     const newErrors: Record<string, string> = {}
@@ -62,13 +94,31 @@ export default function ContactPage() {
     return Object.keys(newErrors).length === 0
   }
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
 
-    if (validateForm()) {
+    if (!validateForm()) return
+
+    try {
+      setApiError(null)
+      const endpoint = editId ? `/api/contacts/${editId}` : "/api/contacts"
+      const method = editId ? "PUT" : "POST"
+      const res = await fetch(endpoint, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(formData),
+      })
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}))
+        throw new Error(errBody?.error || "Request failed")
+      }
       setSubmitted(true)
       setFormData({ name: "", email: "", subject: "", message: "" })
-      setTimeout(() => setSubmitted(false), 5000)
+      setEditId(null)
+      await loadContacts()
+      setTimeout(() => setSubmitted(false), 4000)
+    } catch (err: unknown) {
+      setApiError(err instanceof Error ? err.message : "Something went wrong")
     }
   }
 
@@ -77,6 +127,32 @@ export default function ContactPage() {
     setFormData((prev) => ({ ...prev, [name]: value }))
     if (errors[name]) {
       setErrors((prev) => ({ ...prev, [name]: "" }))
+    }
+  }
+
+  const startEdit = (contact: Contact) => {
+    setFormData({
+      name: contact.name,
+      email: contact.email,
+      subject: contact.subject,
+      message: contact.message,
+    })
+    setEditId(contact.id)
+    window.scrollTo({ top: 0, behavior: "smooth" })
+  }
+
+  const cancelEdit = () => {
+    setEditId(null)
+    setFormData({ name: "", email: "", subject: "", message: "" })
+  }
+
+  const handleDelete = async (id: number) => {
+    try {
+      const res = await fetch(`/api/contacts/${id}`, { method: "DELETE" })
+      if (!res.ok) throw new Error("Failed to delete")
+      await loadContacts()
+    } catch (err) {
+      setApiError("Failed to delete contact")
     }
   }
 
@@ -175,14 +251,26 @@ export default function ContactPage() {
                   {errors.message && <p className="text-destructive text-sm mt-1">{errors.message}</p>}
                 </div>
 
+                {apiError && <p className="text-destructive text-sm">{apiError}</p>}
+
                 <motion.button
                   whileHover={{ scale: 1.02 }}
                   whileTap={{ scale: 0.98 }}
                   type="submit"
                   className="w-full px-6 py-3 rounded-lg bg-gradient-to-r from-primary to-accent text-primary-foreground font-semibold hover:shadow-lg hover:shadow-primary/50 transition-all"
                 >
-                  Send Message
+                  {editId ? "Update Message" : "Send Message"}
                 </motion.button>
+
+                {editId && (
+                  <button
+                    type="button"
+                    onClick={cancelEdit}
+                    className="w-full px-6 py-3 rounded-lg border border-border text-foreground hover:bg-muted/30 transition-all"
+                  >
+                    Cancel Edit
+                  </button>
+                )}
 
                 {submitted && (
                   <motion.div
@@ -229,6 +317,44 @@ export default function ContactPage() {
                 <p className="text-foreground/70">
                   I typically respond to messages within 24-48 hours. Looking forward to connecting with you!
                 </p>
+              </div>
+
+              {/* Submissions List */}
+              <div className="p-6 rounded-lg bg-card border border-border glow-effect">
+                <h3 className="text-lg font-bold mb-4">Submissions</h3>
+                {loading ? (
+                  <p className="text-foreground/70">Loading...</p>
+                ) : contacts.length === 0 ? (
+                  <p className="text-foreground/70">No submissions yet.</p>
+                ) : (
+                  <ul className="space-y-4">
+                    {contacts.map((c) => (
+                      <li key={c.id} className="border border-border rounded-md p-4">
+                        <div className="flex items-start justify-between gap-4">
+                          <div className="space-y-1">
+                            <p className="font-semibold">{c.name} <span className="text-foreground/60">({c.email})</span></p>
+                            <p className="text-sm text-foreground/80">{c.subject}</p>
+                            <p className="text-sm text-foreground/70 break-words">{c.message}</p>
+                          </div>
+                          <div className="flex gap-2 shrink-0">
+                            <button
+                              onClick={() => startEdit(c)}
+                              className="px-3 py-2 rounded-md border border-border hover:bg-muted/30 transition-colors"
+                            >
+                              Edit
+                            </button>
+                            <button
+                              onClick={() => handleDelete(c.id)}
+                              className="px-3 py-2 rounded-md bg-destructive text-destructive-foreground hover:opacity-90 transition-opacity"
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
             </motion.div>
           </div>
